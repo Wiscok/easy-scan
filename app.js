@@ -8,7 +8,7 @@ const PRESETS = {
   hl:   { flat: 85, desp: 20, con: 30, color: 'hl' },
   orig: { flat: 0,  desp: 0,  con: 0,  color: 'none' },
 };
-const S = { pages: [], cur: -1, mode: 'adjust', compare: false };
+const S = { pages: [], cur: -1, mode: 'adjust', compare: false, book: false };
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const ctx2d = c => c.getContext('2d', { willReadFrequently: true });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -29,7 +29,7 @@ async function fileToCanvas(file) {
   finally { URL.revokeObjectURL(url); }
 }
 function addPage(canvas) {
-  const page = { src: canvas, quad: detectQuad(canvas), rot: 0, set: { ...PRESETS.auto, preset: 'auto' }, strokes: [], thumb: '' };
+  const page = { src: canvas, quad: detectQuad(canvas), rot: 0, set: { ...PRESETS.auto, preset: 'auto' }, strokes: [], thumb: '', curveOn: S.book && !!window.Curve, curve: null };
   S.pages.push(page);
   makeThumb(page);
   return page;
@@ -125,7 +125,7 @@ function warp(page) {
     o[k + 3] = 255;
   }
   octx.putImageData(od, 0, 0);
-  return rotate(out, page.rot);
+  return out;
 }
 function rotate(c, rot) {
   rot = ((rot % 4) + 4) % 4; if (!rot) return c;
@@ -232,7 +232,15 @@ function drawStrokes(cx, page, strokes) {
   cx.restore();
 }
 function ensure(page) {
-  if (!page.warped) page.warped = warp(page);
+  if (!page.warped) {
+    const planar = warp(page); let geo = planar;
+    if (page.curveOn && window.Curve) {
+      if (!page.curve) page.curve = Curve.analyze(planar);
+      geo = Curve.dewarp(planar, page.curve.ct, page.curve.cb);
+    }
+    page.planar = page.curveOn ? rotate(planar, page.rot) : null;
+    page.warped = rotate(geo, page.rot);
+  }
   if (!page.proc) { page.proc = processImg(page.warped, page.set); page.paper = paperColor(page.proc); }
   if (!page.final) {
     const f = mk(page.proc.width, page.proc.height), cx = ctx2d(f); cx.drawImage(page.proc, 0, 0);
@@ -351,11 +359,11 @@ async function render() {
     fitWrap(p.src.width, p.src.height); $('#quadSvg').setAttribute('viewBox', `0 0 ${p.src.width} ${p.src.height}`); drawQuad();
     return;
   }
-  if (!p.final || !p.proc) { $('#busy').classList.add('show'); await sleep(30); if (tok !== renderTok) return; }
+  if (!p.final || !p.proc) { $('#busy').textContent = p.curveOn && !p.warped ? '곡면 분석 및 펴기 중...' : '처리 중…'; $('#busy').classList.add('show'); await sleep(30); if (tok !== renderTok) return; }
   try { ensure(p); } catch (e) { console.error(e); toast('처리 오류'); }
   $('#busy').classList.remove('show');
   if (tok !== renderTok) return;
-  const img = S.compare ? p.warped : p.final;
+  const img = S.compare ? (p.planar || p.warped) : p.final;
   view.width = img.width; view.height = img.height; ctx2d(view).drawImage(img, 0, 0);
   fitWrap(img.width, img.height);
 }
@@ -363,22 +371,44 @@ window.addEventListener('resize', () => { if ($('#editView').classList.contains(
 $('#edBack').onclick = () => { if (page()?._quadDirty) { invalidate(page(), 'warp'); page()._quadDirty = false; } renderPages(); show('pagesView'); };
 
 /* 자르기 */
+function applyH(H, x, y) { const d = H[6] * x + H[7] * y + 1; return [(H[0] * x + H[1] * y + H[2]) / d, (H[3] * x + H[4] * y + H[5]) / d]; }
+function showLoupe(cx, cy, ix, iy) {
+  const L = $('#loupe'), p = page(), sz = 120, zoom = 2.5, wr = $('#wrap').getBoundingClientRect();
+  const k = p.src.width / wr.width, half = sz / 2 / zoom * k, lx = L.getContext('2d');
+  L.width = L.height = sz; L.style.display = 'block';
+  L.style.left = Math.max(4, Math.min(innerWidth - sz - 4, cx - sz / 2)) + 'px';
+  L.style.top = (cy - sz - 50 < 4 ? cy + 50 : cy - sz - 50) + 'px';
+  lx.fillStyle = '#000'; lx.fillRect(0, 0, sz, sz);
+  lx.drawImage(p.src, ix - half, iy - half, half * 2, half * 2, 0, 0, sz, sz);
+  lx.strokeStyle = '#3b82f6'; lx.lineWidth = 1.5; lx.beginPath(); lx.moveTo(sz / 2, 0); lx.lineTo(sz / 2, sz); lx.moveTo(0, sz / 2); lx.lineTo(sz, sz / 2); lx.stroke();
+}
 function drawQuad() {
   const p = page(), W = p.src.width, H = p.src.height;
-  $('#quadPoly').setAttribute('points', p.quad.map(q => q.join(',')).join(' '));
-  $$('.handle').forEach(hd => { const q = p.quad[+hd.dataset.i]; hd.style.left = (q[0] / W * 100) + '%'; hd.style.top = (q[1] / H * 100) + '%'; });
+  const curved = p.curveOn && p.curve, Hu = homography([[0, 0], [1, 0], [1, 1], [0, 1]], p.quad), arch = u => 1 - (2 * u - 1) ** 2;
+  const ct = curved ? p.curve.ct : 0, cb = curved ? p.curve.cb : 0, pts = [];
+  for (let k = 0; k <= 20; k++) { const u = k / 20; pts.push(applyH(Hu, u, ct * arch(u))); }
+  for (let k = 20; k >= 0; k--) { const u = k / 20; pts.push(applyH(Hu, u, 1 + cb * arch(u))); }
+  $('#quadPoly').setAttribute('points', pts.map(q => q.join(',')).join(' '));
+  $$('.handle').forEach(hd => {
+    const i = hd.dataset.i, q = i === 't' ? applyH(Hu, .5, ct) : i === 'b' ? applyH(Hu, .5, 1 + cb) : p.quad[+i];
+    hd.style.display = (i === 't' || i === 'b') && !curved ? 'none' : '';
+    hd.style.left = (q[0] / W * 100) + '%'; hd.style.top = (q[1] / H * 100) + '%';
+  });
 }
 $$('.handle').forEach(hd => {
   hd.addEventListener('pointerdown', e => { e.preventDefault(); hd.setPointerCapture(e.pointerId); hd.dragging = true; });
   hd.addEventListener('pointermove', e => {
     if (!hd.dragging) return; const p = page(), r = $('#wrap').getBoundingClientRect();
     const x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * p.src.width, y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) * p.src.height;
-    p.quad[+hd.dataset.i] = [x, y]; p._quadDirty = true; drawQuad();
+    const i = hd.dataset.i;
+    if (i === 't' || i === 'b') { const v = applyH(homography(p.quad, [[0, 0], [1, 0], [1, 1], [0, 1]]), x, y)[1]; p.curve[i === 't' ? 'ct' : 'cb'] = Math.max(-0.3, Math.min(0.3, i === 't' ? v : v - 1)); }
+    else p.quad[+i] = [x, y];
+    p._quadDirty = true; drawQuad(); showLoupe(e.clientX, e.clientY, x, y);
   });
-  const end = () => { hd.dragging = false; };
+  const end = () => { hd.dragging = false; $('#loupe').style.display = 'none'; };
   hd.addEventListener('pointerup', end); hd.addEventListener('pointercancel', end);
 });
-$('#cropAuto').onclick = () => { const p = page(); p.quad = detectQuad(p.src); p._quadDirty = true; drawQuad(); toast('테두리를 다시 감지했어요'); };
+$('#cropAuto').onclick = () => { const p = page(); p.quad = detectQuad(p.src); p.curve = null; p._quadDirty = true; drawQuad(); toast('테두리를 다시 감지했어요'); };
 $('#cropFull').onclick = () => { const p = page(), W = p.src.width, H = p.src.height; p.quad = [[0, 0], [W, 0], [W, H], [0, H]]; p._quadDirty = true; drawQuad(); };
 $('#cropApply').onclick = () => { page()._quadDirty = true; setMode('adjust'); };
 $('#rotL').onclick = () => { const p = page(); p.rot = (p.rot + 3) % 4; invalidate(p, 'warp'); if (S.mode === 'crop') setMode('adjust'); else render(); };
@@ -391,6 +421,7 @@ function syncControls() {
   for (const [k, [s, o]] of Object.entries(sliders)) { $(s).value = p.set[k]; $(o).textContent = p.set[k]; }
   $$('.presets button').forEach(b => b.classList.toggle('sel', b.dataset.p === p.set.preset));
   $('#btnCompare').classList.toggle('on', S.compare);
+  $('#bookToggle').checked = !!p.curveOn;
   $('#oBrush').textContent = $('#sBrush').value;
 }
 $$('.presets button').forEach(b => b.onclick = () => {
@@ -407,6 +438,23 @@ for (const [k, [s, o]] of Object.entries(sliders)) {
 }
 $('#btnCompare').onclick = () => { S.compare = !S.compare; syncControls(); render(); };
 $('#btnApplyAll').onclick = () => { const s = page().set; S.pages.forEach(p => { if (p !== page()) { p.set = { ...s }; invalidate(p, 'proc'); } }); toast(`${S.pages.length}페이지에 적용했어요`); };
+
+/* 책 곡면 펴기 (지연 로딩) */
+let curveLoading = null;
+function loadCurve() {
+  if (window.Curve) return Promise.resolve();
+  return curveLoading ||= new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'curve.js'; sc.onload = ok; sc.onerror = () => { curveLoading = null; no(new Error('load')); }; document.head.appendChild(sc); });
+}
+$('#bookToggle').onchange = async e => {
+  const on = e.target.checked, p = page();
+  if (on) {
+    $('#busy').textContent = '곡면 모듈 불러오는 중...'; $('#busy').classList.add('show');
+    try { await loadCurve(); } catch { $('#busy').classList.remove('show'); e.target.checked = false; return toast('모듈을 불러오지 못했어요'); }
+  }
+  S.book = on; p.curveOn = on; S.compare = false; invalidate(p, 'warp'); syncControls();
+  if (S.mode === 'crop') setMode('adjust'); else render();
+  toast(on ? '책 곡면 펴기 ON' : '책 곡면 펴기 OFF');
+};
 
 /* 지우개 */
 $('#sBrush').oninput = () => { $('#oBrush').textContent = $('#sBrush').value; };

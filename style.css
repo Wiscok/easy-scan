@@ -70,3 +70,10 @@ button.on{background:#f59e0b;border-color:#f59e0b;color:#111}
 #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 100px);transform:translateX(-50%);background:#000d;color:#fff;padding:10px 18px;border-radius:20px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:9;white-space:nowrap}
 #toast.show{opacity:1}
 @media (min-width:900px){#editView{flex-direction:column}.panel{max-width:720px;margin:0 auto;width:100%;border-radius:12px 12px 0 0}}
+
+.handle.mid{border-color:#f59e0b;border-radius:10px;width:40px;height:28px;margin:-14px 0 0 -20px}
+.handle.mid::after{background:#f59e0b;inset:10px 14px;border-radius:4px}
+#loupe{position:fixed;display:none;width:120px;height:120px;border-radius:50%;border:3px solid #fff;box-shadow:0 4px 16px #000a;pointer-events:none;z-index:8}
+.bookRow{display:flex;align-items:center;justify-content:space-between;background:#1e293b;border:1px solid #334155;border-radius:12px;padding:8px 12px;margin-bottom:6px;font-size:14px}
+.bookRow small{display:block;color:#94a3b8;font-size:11px}
+.bookRow input{width:44px;height:24px;accent-color:#f59e0b}
