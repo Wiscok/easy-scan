@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>이지스캔 - 무료 문서 스캐너</title>
+<meta name="description" content="설치 없이 브라우저에서 바로 쓰는 무료 문서 스캐너. 서버 전송 없음, 워터마크 없음.">
+<meta name="theme-color" content="#0f172a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="이지스캔">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- 페이지 목록 -->
+<section id="pagesView" class="view active">
+  <header class="bar">
+    <h1>📄 이지스캔</h1>
+    <span class="sub" id="pageCount">0페이지</span>
+  </header>
+  <main id="pageGrid" class="grid"></main>
+  <div id="empty" class="empty">
+    <div class="big">📷</div>
+    <p>문서를 촬영하거나 사진을 불러오세요.<br>모든 처리는 이 기기 안에서만 이루어집니다.</p>
+  </div>
+  <footer class="actions">
+    <button id="btnCamera" class="primary">📷 촬영</button>
+    <button id="btnImport">🖼️ 불러오기</button>
+    <button id="btnPdf" class="accent">📑 PDF 저장</button>
+  </footer>
+  <input type="file" id="fileInput" accept="image/*" multiple hidden>
+</section>
+
+<!-- 카메라 -->
+<section id="cameraView" class="view">
+  <video id="video" playsinline autoplay muted></video>
+  <div id="flash"></div>
+  <div class="camTop">
+    <button id="camClose" class="round">✕</button>
+    <label class="toggle"><input type="checkbox" id="autoToggle" checked> 자동 스캔</label>
+  </div>
+  <div id="camHint" class="camHint">문서를 화면에 맞추고 잠시 멈추세요</div>
+  <div class="camBottom">
+    <button id="camImport" class="round">🖼️</button>
+    <button id="shutter" aria-label="촬영">
+      <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="ringBg"/><circle id="ring" cx="50" cy="50" r="44" class="ring"/></svg>
+      <span class="dot"></span>
+    </button>
+    <button id="camDone" class="round done">완료<br><b id="camCount">0</b></button>
+  </div>
+</section>
+
+<!-- 편집 -->
+<section id="editView" class="view">
+  <header class="bar">
+    <button id="edBack" class="icon">‹ 목록</button>
+    <span id="edTitle" class="sub">1 / 1</span>
+    <div class="right">
+      <button id="rotL" class="icon" title="왼쪽 회전">⟲</button>
+      <button id="rotR" class="icon" title="오른쪽 회전">⟳</button>
+      <button id="savePng" class="icon" title="PNG 저장">PNG</button>
+      <button id="saveJpg" class="icon" title="JPG 저장">JPG</button>
+    </div>
+  </header>
+  <div id="stage" class="stage">
+    <div id="wrap">
+      <canvas id="view"></canvas>
+      <svg id="quadSvg" preserveAspectRatio="none"><polygon id="quadPoly"/></svg>
+      <div class="handle" data-i="0"></div><div class="handle" data-i="1"></div>
+      <div class="handle" data-i="2"></div><div class="handle" data-i="3"></div>
+    </div>
+    <div id="busy" class="busy">처리 중…</div>
+  </div>
+  <div class="panel">
+    <div id="panelCrop" class="pane">
+      <p class="tip">모서리 핸들을 드래그해 문서 테두리에 맞추세요.</p>
+      <div class="row">
+        <button id="cropAuto">🔍 자동 감지</button>
+        <button id="cropFull">⬜ 전체</button>
+        <button id="cropApply" class="primary">✔ 펴기 적용</button>
+      </div>
+    </div>
+    <div id="panelAdjust" class="pane">
+      <div class="presets">
+        <button data-p="auto">✨ 자동 깔끔 스캔</button>
+        <button data-p="bw">⚫ 흑백 선명<small>잡티 제거</small></button>
+        <button data-p="hl">🖍️ 필기·형광펜 살리기</button>
+        <button data-p="orig">🖼️ 원본 그대로</button>
+      </div>
+      <label class="sl">그림자·어두운 배경 제거 <output id="oFlat"></output><input type="range" id="sFlat" min="0" max="100"></label>
+      <label class="sl">자동 잡티·점 제거 <output id="oDesp"></output><input type="range" id="sDesp" min="0" max="100"></label>
+      <label class="sl">글자 선명도(대비) <output id="oCon"></output><input type="range" id="sCon" min="0" max="100"></label>
+      <div class="row">
+        <button id="btnCompare">👁️ 원본 비교</button>
+        <button id="btnApplyAll">📚 모든 페이지에 일괄 적용</button>
+      </div>
+    </div>
+    <div id="panelErase" class="pane">
+      <p class="tip">손가락·얼룩 위를 문지르면 종이색으로 덮입니다.</p>
+      <label class="sl">지우개 크기 <output id="oBrush"></output><input type="range" id="sBrush" min="5" max="100" value="30"></label>
+      <div class="row">
+        <button id="eraseUndo">↶ 되돌리기</button>
+        <button id="eraseReset">⟲ 전체 복원</button>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button data-m="crop">✂️ 자르기</button>
+      <button data-m="adjust">🎨 보정</button>
+      <button data-m="erase">🧽 지우개</button>
+    </nav>
+  </div>
+</section>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
